@@ -62,6 +62,20 @@ def args_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
     return normalize_value(expected) == normalize_value(actual)
 
 
+def args_stated_match(expected: dict[str, Any], actual: dict[str, Any]) -> bool:
+    """Every emitted argument must match ground truth; at most one may be omitted.
+
+    The comparison for one-arg-implicit tasks: the NL text deliberately omits a
+    single argument, so neither a verifier nor an agent can recover it. The
+    subset bound stops an empty emission from passing; the one-key allowance is
+    exactly the omitted argument.
+    """
+    ne, na = normalize_value(expected), normalize_value(actual)
+    if any(k not in ne or ne[k] != v for k, v in na.items()):
+        return False
+    return len(na) >= len(ne) - 1
+
+
 # --------------------------------------------------------------------------- #
 # Per-task outcomes
 # --------------------------------------------------------------------------- #
@@ -74,6 +88,7 @@ class TaskOutcome:
     task_id: str
     difficulty: str = "med"
     source: str = "sampled"
+    register_style: str | None = None
     gt_tool: str | None = None
     first_tool: str | None = None
     emitted_args: dict[str, Any] = field(default_factory=dict)
@@ -87,8 +102,22 @@ class TaskOutcome:
 
     @property
     def args_correct(self) -> bool:
-        """Conditioned on the correct tool: wrong tool means the args cannot be right."""
-        return self.selection_correct and args_match(self.gt_args, self.emitted_args)
+        """Conditioned on the correct tool: wrong tool means the args cannot be right.
+
+        Implicit-register tasks are judged on the stated subset (the omitted
+        argument is unrecoverable by construction); confusion tasks carry no
+        ground-truth args and are excluded from the argument metric upstream.
+        """
+        if not self.selection_correct:
+            return False
+        if (self.register_style or "").endswith("one_arg_implicit"):
+            return args_stated_match(self.gt_args, self.emitted_args)
+        return args_match(self.gt_args, self.emitted_args)
+
+    @property
+    def scores_arguments(self) -> bool:
+        """Whether this task carries argument ground truth worth scoring."""
+        return self.source != "confusion" and not self.is_distractor
 
     @property
     def is_distractor(self) -> bool:
@@ -121,8 +150,12 @@ HEADLINE_DIFFICULTIES = ("med", "hard")
 
 
 def filter_headline(outcomes: Sequence[TaskOutcome]) -> list[TaskOutcome]:
-    """Medium and hard only. Easy is tracked separately so it cannot inflate results."""
-    return [o for o in outcomes if o.difficulty in HEADLINE_DIFFICULTIES]
+    """Medium and hard only. Easy is tracked separately so it cannot inflate results.
+
+    Distractors always stay: they exist solely to feed the unnecessary-call
+    metric, and difficulty binning them out would silently zero that column.
+    """
+    return [o for o in outcomes if o.is_distractor or o.difficulty in HEADLINE_DIFFICULTIES]
 
 
 def compute(outcomes: Sequence[TaskOutcome]) -> MetricSet:
@@ -130,7 +163,7 @@ def compute(outcomes: Sequence[TaskOutcome]) -> MetricSet:
     distractors = [o for o in outcomes if o.is_distractor]
 
     selection = _mean([o.selection_correct for o in real])
-    arguments = _mean([o.args_correct for o in real])
+    arguments = _mean([o.args_correct for o in real if o.scores_arguments])
     calls = _mean([min(o.n_calls, CALLS_CAP) for o in real])
     unnecessary = _mean([o.made_any_call for o in distractors])
 

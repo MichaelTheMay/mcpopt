@@ -1,0 +1,44 @@
+# Cheap smoke test: measure functionality without full E1 cost.
+# Runs against the filesystem server — the plan's designated DEV server (§4.4):
+# no credentials needed, Tier-A harvest works, never used in headline results.
+# Expected cost: well under $1 with Grok-3. After sanity bands pass, delete this
+# and run experiments/e1/*.yaml against the frozen eval servers for real results.
+
+server: "npx:@modelcontextprotocol/server-filesystem /tmp/sandbox"
+
+models:
+  # Grok-3 is what we test against (Grok-2 doesn't exist in the xAI API yet).
+  # For dev you can use Grok-3 for everything; for E1 consider Grok-4 for the rewriter if budget allows.
+  backtranslate: xai/grok-3
+  roundtrip: xai/grok-3
+  agent: xai/grok-3
+  rewriter: xai/grok-3
+  classify: xai/grok-3
+
+eval:
+  # Tiny eval set: just enough to test the pipeline, not measure at scale
+  n_tasks: 50
+  review_budget: 0.15
+  distractors: 5
+  entropy_flag_bits: 0.7
+  roundtrip_k: 3          # Instead of 5 — cheaper, and the smallest k where the med difficulty bin is reachable
+  max_harvest_calls: 10   # Tier A grounding, capped
+  seed: 0
+
+optimize:
+  # Just 3 rounds to see if the loop works
+  max_rounds: 3
+  plateau_rounds: 2
+  accept_min_gain: 2.0
+  max_regression: 1.0
+  desc_token_cap: 120
+  block_token_cap: 1800
+  candidates_per_round: 3
+  clusters_per_round: 3
+  gate_enabled: true
+  mode: pair
+
+classify_overrides: {}
+
+budget_usd: 5             # Hard stop; the 3-round optimizer smoke lands ~$2-3 total
+cache_dir: .cache/mcpopt

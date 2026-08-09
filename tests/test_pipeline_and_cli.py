@@ -257,3 +257,34 @@ def test_the_shipped_ablation_configs_do_what_they_say(tmp_path, monkeypatch) ->
     assert e3.gate_enabled is False and e3.mode == "pair"
     assert e4.gate_enabled is True and e4.mode == "single"
     assert load_config("experiments/e5/extended.yaml").to_optimize_config().max_rounds == 12
+
+
+def test_optimize_creates_missing_output_directories(tmp_path, monkeypatch) -> None:
+    """The loop's final write must not crash after a full (paid) run because
+    -o pointed into a directory that does not exist yet."""
+    from mcpopt.models import TaskRecord, dump_jsonl
+
+    evals = tmp_path / "e.jsonl"
+    dump_jsonl(
+        [
+            TaskRecord(id=str(i), nl_task="find widgets", gt_tool="search_widgets", review="auto")
+            for i in range(10)
+        ],
+        str(evals),
+    )
+    out = tmp_path / "deep" / "nested" / "optimized.json"
+    _, result = _optimize_config_seen_by_the_loop(
+        monkeypatch,
+        [
+            "optimize",
+            FIXTURE,
+            "--evals",
+            str(evals),
+            "-o",
+            str(out),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert out.exists()

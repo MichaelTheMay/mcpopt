@@ -533,3 +533,22 @@ def test_baseline_descriptions_are_preserved_for_the_before_after_diff() -> None
 
     result = optimize(SPECS, perfect, perfect, scripted([]))
     assert result.baseline_descriptions["list_issues"] == "List issues."
+
+
+def test_pair_rewrites_may_name_their_sibling_tool() -> None:
+    """'Use X instead of Y' is the point of pair-wise rewriting; the
+    invented-capability check must not reject the sibling's snake_case name."""
+    text = "List issues. For a single issue use get_issue instead."
+    assert validate_candidate(SPECS[0], text, known_names=["list_issues", "get_issue"]) == []
+    kinds = [v.kind for v in validate_candidate(SPECS[0], text)]
+    assert "invented_capability" in kinds  # without the allowlist it still fires
+
+
+def test_invented_snake_case_params_are_still_rejected_with_allowlist() -> None:
+    kinds = [
+        v.kind
+        for v in validate_candidate(
+            SPECS[0], "Filter with magic_flag.", known_names=["list_issues"]
+        )
+    ]
+    assert kinds == ["invented_capability"]
