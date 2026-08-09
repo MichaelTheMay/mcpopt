@@ -147,7 +147,7 @@ def evals(
 def review(
     evals_file: str = typer.Argument(...),
     port: int = typer.Option(8765, "--port"),
-    reviewer: str = typer.Option("local", "--reviewer"),
+    reviewer: str = typer.Option("local", "--reviewer", help="Recorded on every decision"),
 ) -> None:
     """Open the local review queue for flagged items."""
     from .review.app import pending_items, serve
@@ -158,7 +158,7 @@ def review(
         typer.echo("nothing flagged for review")
         raise typer.Exit()
     typer.echo(f"{len(pending)} flagged of {len(records)} -> http://127.0.0.1:{port}")
-    serve(evals_file, port=port)
+    serve(evals_file, port=port, reviewer=reviewer)
 
 
 @app.command()
@@ -228,8 +228,12 @@ def optimize(
     rounds: int | None = typer.Option(None, "--rounds"),
     out: str = typer.Option("descriptions.json", "-o", "--out"),
     run_dir: str = typer.Option("runs/optimize", "--run-dir"),
-    gate: bool = typer.Option(True, "--gate/--no-gate", help="--no-gate is the E3 ablation"),
-    mode: str = typer.Option("pair", "--mode", help="pair or single; single is the E4 ablation"),
+    gate: bool | None = typer.Option(
+        None, "--gate/--no-gate", help="--no-gate is the E3 ablation; defaults to the config"
+    ),
+    mode: str | None = typer.Option(
+        None, "--mode", help="pair or single; single is the E4 ablation; defaults to the config"
+    ),
     config: str | None = typer.Option(None, "--config", "-c"),
 ) -> None:
     """Optimize tool descriptions against an eval set."""
@@ -247,9 +251,14 @@ def optimize(
     cfg = _load(config)
     if rounds is not None:
         cfg.optimize.max_rounds = rounds
-    cfg.optimize.gate_enabled = gate
-    cfg.optimize.mode = mode
-    if not gate:
+    # Only override what was actually passed. Assigning unconditionally would
+    # silently discard the ablation settings in experiments/e3 and experiments/e4,
+    # so an E3 run would look like E3 and behave like E1.
+    if gate is not None:
+        cfg.optimize.gate_enabled = gate
+    if mode is not None:
+        cfg.optimize.mode = mode
+    if not cfg.optimize.gate_enabled:
         _echo_warning("acceptance gate disabled: this is the E3 ablation, not a production run")
 
     completion = _completion(cfg)
@@ -261,9 +270,18 @@ def optimize(
 
     def _eval_fn(task_set):
         def _run(desc):
-            return asyncio.run(
-                run_eval(task_set, specs, completion, desc, None, model=cfg.models.agent)
-            ).outcomes
+            # A client is connected per evaluation so read-only tools actually
+            # execute. Without one, every task ends after a single turn,
+            # calls-to-completion is pinned at 1.0, and the gate silently drops
+            # from four metrics to three. Write and destructive tools stay
+            # dry-run either way, gated by is_executable.
+            async def _go():
+                async with connect(server) as client:
+                    return await run_eval(
+                        task_set, specs, completion, desc, client, model=cfg.models.agent
+                    )
+
+            return asyncio.run(_go()).outcomes
 
         return _run
 

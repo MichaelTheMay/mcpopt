@@ -51,7 +51,13 @@ class Deltas:
         )
 
     def worst_regression(self) -> float:
-        """Magnitude of the largest degradation across all four metrics."""
+        """Magnitude of the largest degradation across all four metrics.
+
+        Note that ``calls`` is identically zero when the harness runs without a
+        client, since a dry run never takes a second turn. In that mode the gate
+        is effectively watching three metrics, not four. ``mcpopt optimize``
+        connects a client so read-only tools execute and this stays live.
+        """
         return max(0.0, -min(self.selection, self.argument, self.calls, self.unnecessary))
 
     def as_dict(self) -> dict[str, float]:

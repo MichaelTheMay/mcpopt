@@ -57,8 +57,18 @@ class BudgetTracker:
         return max(0.0, self.limit_usd - self.spent_usd)
 
 
-def cache_key(model: str, prompt: str, **kwargs: Any) -> str:
-    payload = json.dumps({"model": model, "prompt": prompt, **kwargs}, sort_keys=True, default=str)
+def cache_key(model: str, prompt: str, sample: int = 0, **kwargs: Any) -> str:
+    """Content address for one response.
+
+    ``sample`` distinguishes repeated draws of the same prompt. Without it, the
+    k samples the round-trip gate needs would all be cache hits on one another,
+    entropy would be 0.0 for every task, and the ambiguity gate would be dead.
+    """
+    payload = json.dumps(
+        {"model": model, "prompt": prompt, "sample": sample, **kwargs},
+        sort_keys=True,
+        default=str,
+    )
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -96,16 +106,8 @@ def litellm_completion(
 
     cache = cache if cache is not None else DiskCache()
 
-    def _fn(
-        prompt: str,
-        *,
-        model: str | None = None,
-        temperature: float = 0.0,
-        n: int = 1,
-        **kwargs: Any,
-    ) -> str | list[str]:
-        model = model or default_model
-        key = cache_key(model, prompt, temperature=temperature, n=n, **kwargs)
+    def _one(model: str, prompt: str, temperature: float, sample: int, kwargs: dict) -> str:
+        key = cache_key(model, prompt, sample=sample, temperature=temperature, **kwargs)
         cached = cache.get(key)
         if cached is not None:
             return cached
@@ -116,15 +118,32 @@ def litellm_completion(
             model=model,
             messages=[{"role": "user", "content": prompt}],
             temperature=temperature,
-            n=n,
             **kwargs,
         )
-        texts = [c.message.content or "" for c in resp.choices]
         if budget is not None:
             budget.charge(_response_cost(resp))
-        out: str | list[str] = texts if n > 1 else texts[0]
-        cache.put(key, out)
-        return out
+        text = (resp.choices[0].message.content or "") if resp.choices else ""
+        cache.put(key, text)
+        return text
+
+    def _fn(
+        prompt: str,
+        *,
+        model: str | None = None,
+        temperature: float = 0.0,
+        n: int = 1,
+        **kwargs: Any,
+    ) -> str | list[str]:
+        model = model or default_model
+        if n <= 1:
+            return _one(model, prompt, temperature, 0, kwargs)
+
+        # Draw the k samples as k separate calls rather than one n=k call.
+        # Providers disagree about whether they honor n, and one that quietly
+        # returns a single choice would make entropy 0.0 for every task and
+        # send the whole eval set through the round-trip gate as a failure.
+        # Separate calls cost the same and cannot fail that way.
+        return [_one(model, prompt, temperature, i, kwargs) for i in range(n)]
 
     return _fn
 

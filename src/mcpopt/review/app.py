@@ -161,7 +161,12 @@ def build_app(path: str | Path, reviewer: str = "local"):
     return app
 
 
-def serve(path: str | Path, host: str = "127.0.0.1", port: int = 8765) -> None:  # pragma: no cover
+def serve(
+    path: str | Path,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    reviewer: str = "local",
+) -> None:  # pragma: no cover
     import uvicorn
 
-    uvicorn.run(build_app(path), host=host, port=port, log_level="warning")
+    uvicorn.run(build_app(path, reviewer=reviewer), host=host, port=port, log_level="warning")
