@@ -7,6 +7,75 @@ All runs are resumable from their JSONL logs, and every model request is cached
 by `(model, prompt, params)`, so a rerun costs nothing and `run_all.sh`
 regenerates every table and figure from cached logs alone.
 
+## First Time? Start Here (Cheap Smoke Test)
+
+**Don't jump straight to E1.** Run `experiments/dev.yaml` first (~$2-3, Grok-3) to check that the whole pipeline works.
+
+**Before you start**, set your Grok API key:
+
+```bash
+export XAI_API_KEY="your-key-here"
+# Or add to .env (gitignored): XAI_API_KEY=your-key-here
+```
+
+Then run:
+
+```bash
+# 1. Smoke test: synthesize and check the eval set is reasonable
+uv run python tests/probe_optimizer.py npx:@modelcontextprotocol/server-github experiments/dev.yaml
+
+# Output will show:
+# - Eval set composition (easy/med/hard, flagged count, Tier-C %)
+# - Any warnings (high flag rate, Tier-C too high, etc.)
+# - "✓ PASSED" if sanity checks look good
+
+# 2. If PASSED: measure baseline accuracy against the synthesized evals
+uv run mcpopt baseline npx:@modelcontextprotocol/server-github --evals evals/dev.jsonl -c experiments/dev.yaml
+
+# 3. Check the sanity band: is baseline selection in [55%, 85%]?
+cat runs/baseline/report.md | grep "synthetic-test"
+```
+
+**If baseline is outside [55%, 85%]**, your eval set is broken. The synthesizer or baseline is wrong — fix that before optimizing.
+
+**If baseline looks good**, delete `experiments/dev.yaml` and proceed to the real experiments:
+
+```bash
+rm experiments/dev.yaml  # one-time, cheap config
+
+# Now run E1 (the real experiment)
+uv run mcpopt evals npx:@modelcontextprotocol/server-github -o evals/github.jsonl
+uv run mcpopt baseline npx:@modelcontextprotocol/server-github --evals evals/github.jsonl
+uv run mcpopt optimize npx:@modelcontextprotocol/server-github --evals evals/github.jsonl -c experiments/e1/default.yaml
+```
+
+## If Something Breaks
+
+Collect this diagnostic data and share it:
+
+```bash
+# (1) Eval set composition
+python -c "
+import json
+tasks = [json.loads(l) for l in open('evals/dev.jsonl')]
+print(f'Total: {len(tasks)}')
+print(f'Easy/Med/Hard: {sum(1 for t in tasks if t.get(\"difficulty\")==\"easy\")}/{sum(1 for t in tasks if t.get(\"difficulty\")==\"med\")}/{sum(1 for t in tasks if t.get(\"difficulty\")==\"hard\")}')
+print(f'Flagged: {sum(1 for t in tasks if t.get(\"review\")==\"pending\")}')
+print(f'Tier-C: {sum(1 for t in tasks if t.get(\"arg_tier\")==\"C\")}')
+"
+
+# (2) Baseline accuracy
+cat runs/baseline/report.md | head -20
+
+# (3) First 5 candidate rewrites (shows if optimizer is clustering)
+head -5 runs/optimize/candidates.jsonl
+
+# (4) Curve (is selection improving round-to-round?)
+cat runs/optimize/report.md | grep -A 2 "opt-dev curve"
+```
+
+Send that and I'll know exactly where it broke.
+
 | ID | Question | Design | Reportable either way |
 |---|---|---|---|
 | E1 | Does optimization lift held-out performance? | Baseline vs optimized, 4 metrics, all eval servers, synthetic test + holdout | Per-metric deltas with CIs |

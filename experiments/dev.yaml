@@ -1,0 +1,43 @@
+# Cheap smoke test: measure functionality without full E1 cost.
+# Use this once to check that synthesis, baseline, and optimization loop work end-to-end.
+# Expected cost: ~$2-3 with Grok-3. After confirming sanity bands are met, delete this and run experiments/e1/*.yaml for real results.
+
+server: "npx:@modelcontextprotocol/server-github"
+
+models:
+  # Grok-3 is what we test against (Grok-2 doesn't exist in the xAI API yet).
+  # For dev you can use Grok-3 for everything; for E1 consider Grok-4 for the rewriter if budget allows.
+  backtranslate: xai/grok-3
+  roundtrip: xai/grok-3
+  agent: xai/grok-3
+  rewriter: xai/grok-3
+  classify: xai/grok-3
+
+eval:
+  # Tiny eval set: just enough to test the pipeline, not measure at scale
+  n_tasks: 50
+  review_budget: 0.15
+  distractors: 5
+  entropy_flag_bits: 0.7
+  roundtrip_k: 2          # Instead of 5 — cuts gate cost by 60%
+  max_harvest_calls: 10   # Tier A grounding, capped
+  seed: 0
+
+optimize:
+  # Just 3 rounds to see if the loop works
+  max_rounds: 3
+  plateau_rounds: 2
+  accept_min_gain: 2.0
+  max_regression: 1.0
+  desc_token_cap: 120
+  block_token_cap: 1800
+  candidates_per_round: 3
+  clusters_per_round: 3
+  gate_enabled: true
+  mode: pair
+
+classify_overrides:
+  delete_repo: destructive
+
+budget_usd: 2             # Hard stop (you'll spend ~$0.50-1)
+cache_dir: .cache/mcpopt
