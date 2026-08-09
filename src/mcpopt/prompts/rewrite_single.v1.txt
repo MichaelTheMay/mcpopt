@@ -1,0 +1,9 @@
+An agent is misusing this tool. Rewrite its description so it states (1) what the tool
+does, (2) when it applies and when it does not, (3) the argument semantics that caused
+the errors below. Hard limits: at most {desc_token_cap} tokens; do not rename parameters;
+do not claim capabilities absent from the schema.
+Tool: {spec}
+Current description: {desc}
+Failure transcripts: {failures}
+Working examples to preserve: {successes}
+Output JSON: {{"description": ...}}

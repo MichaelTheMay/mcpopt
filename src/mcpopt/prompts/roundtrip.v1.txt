@@ -1,0 +1,5 @@
+You are a tool-using assistant. Given the user request and the available tool schemas,
+output the single best tool call as JSON {{"tool": ..., "args": {{...}}}} or
+{{"tool": null}} if no tool applies. Do not explain.
+Tools: {schemas_no_desc}
+Request: {nl_task}

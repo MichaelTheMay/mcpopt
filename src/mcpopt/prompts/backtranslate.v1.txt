@@ -1,0 +1,10 @@
+You are simulating a user of a software assistant. Given this tool schema and this exact
+call, write the request the user typed that should produce exactly this call.
+Rules: never name the tool; never enumerate parameters mechanically; write in the
+assigned register [terse|verbose|typo|indirect]; leave the assigned argument implicit
+when instructed.
+Schema: {schema_no_desc}
+Call: {tool}({args})
+Register: {register}
+Implicit argument: {implicit_arg}
+Output only the user request, nothing else.

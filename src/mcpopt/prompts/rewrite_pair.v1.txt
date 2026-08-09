@@ -1,0 +1,10 @@
+Two tools are being confused by an agent. Rewrite BOTH descriptions so each states
+(1) what it does, (2) when to use it INSTEAD of the other, (3) argument semantics that
+caused the errors below. Hard limits: at most {desc_token_cap} tokens each; do not rename
+parameters; do not claim capabilities absent from the schema.
+Tool A: {spec_a}
+Tool B: {spec_b}
+Current descriptions: {desc_a} / {desc_b}
+Failure transcripts: {failures}
+Working examples to preserve: {successes}
+Output JSON: {{"a": ..., "b": ...}}
