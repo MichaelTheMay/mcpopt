@@ -28,7 +28,7 @@ from typing import Any
 from jsonschema import Draft7Validator
 
 from .llm import CompletionFn, parse_json_response
-from .metrics import args_match
+from .metrics import args_match, args_stated_match
 from .models import Classification, GateResults, TaskRecord, ToolSpec, ToolSpecNoDesc
 from .prompts import load as load_prompt
 
@@ -82,6 +82,23 @@ def tool_entropy(choices: Sequence[str | None]) -> float:
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
 
+def arg_mode(task: TaskRecord) -> str:
+    """How strictly the round-trip gate should compare recovered arguments.
+
+    ``exact``  — all-args-stated cells: the verifier must recover every argument.
+    ``stated`` — one-arg-implicit cells: the NL text deliberately omits one
+                 argument, so the verifier cannot recover it. Requiring exact
+                 match would auto-fail half the generation matrix by design.
+    ``none``   — confusion tasks carry empty gt_args by construction (they test
+                 selection, not arguments); only tool recovery counts.
+    """
+    if task.source == "confusion":
+        return "none"
+    if (task.register_style or "").endswith("one_arg_implicit"):
+        return "stated"
+    return "exact"
+
+
 def roundtrip(
     task: TaskRecord,
     specs_no_desc: Sequence[ToolSpecNoDesc],
@@ -112,11 +129,17 @@ def roundtrip(
         tools.append(tool)
         args_list.append(args)
 
+    mode = arg_mode(task)
+    match_fn = {
+        "exact": args_match,
+        "stated": args_stated_match,
+        "none": lambda _e, _a: True,
+    }[mode]
     tool_passes = sum(1 for t in tools if t == task.gt_tool)
     args_passes = sum(
         1
         for t, a in zip(tools, args_list, strict=True)
-        if t == task.gt_tool and args_match(task.gt_args, a)
+        if t == task.gt_tool and match_fn(task.gt_args, a)
     )
     return RoundTripResult(
         recovered_tools=tools,
@@ -174,6 +197,8 @@ def schema_ok(task: TaskRecord, spec: ToolSpec | None) -> bool:
     """
     if task.gt_tool is None:
         return True  # distractors have no ground-truth call to validate
+    if task.source == "confusion":
+        return True  # empty gt_args by construction: these test selection only
     if spec is None or not spec.raw_schema:
         return True
     return Draft7Validator(spec.raw_schema).is_valid(task.gt_args)
@@ -342,5 +367,8 @@ def apply_gates(
         entropy=rt.entropy_bits,
         schema_ok=schema_ok(task, spec),
     )
-    task.difficulty = bin_difficulty(rt.pass_at_k, k=k)  # type: ignore[assignment]
+    if task.source != "confusion":
+        # Boundary tasks are hard by construction (plan §3.3); measured binning
+        # would silently relabel them from the verifier's pass rate.
+        task.difficulty = bin_difficulty(rt.pass_at_k, k=k)  # type: ignore[assignment]
     return task

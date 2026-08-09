@@ -321,3 +321,79 @@ def test_apply_gates_writes_every_gate_result_and_the_difficulty(messy_specs) ->
     assert t.gates.schema_ok is True
     assert t.difficulty == "easy"
     assert route(t, search).rule == "R1"
+
+
+# --------------------------------------------------------------------------- #
+# Argument-match modes (selection-only confusion tasks, implicit-arg cells)
+# --------------------------------------------------------------------------- #
+
+
+def test_confusion_tasks_pass_roundtrip_on_tool_recovery_alone(messy_specs) -> None:
+    """Boundary tasks carry empty gt_args by design; args must not gate them."""
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(source="confusion", gt_args={}, difficulty="hard")
+    fn = scripted([[call("search_widgets", {"query": "anything at all"})] * 5])
+    r = roundtrip(t, nd, fn, k=5)
+    assert r.passed
+
+
+def test_confusion_tasks_keep_constructed_hard_difficulty(messy_specs) -> None:
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(source="confusion", gt_args={}, difficulty="hard")
+    fn = scripted([[call("search_widgets", {})] * 5])
+    apply_gates(t, messy_specs[0], nd, fn, k=5)
+    assert t.difficulty == "hard"
+
+
+def test_confusion_tasks_skip_schema_validation() -> None:
+    t = task(source="confusion", gt_args={})
+    spec = ToolSpec(
+        name="search_widgets",
+        description="",
+        classification=Classification.READ,
+        raw_schema={"type": "object", "required": ["query"]},
+    )
+    assert schema_ok(t, spec)
+
+
+def test_implicit_cell_passes_when_verifier_omits_the_implicit_arg(messy_specs) -> None:
+    """one_arg_implicit deliberately omits an argument the verifier cannot recover."""
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(
+        register_style="terse/one_arg_implicit",
+        gt_args={"query": "open widgets", "limit": 10},
+    )
+    fn = scripted([[call("search_widgets", {"query": "open widgets"})] * 5])
+    r = roundtrip(t, nd, fn, k=5)
+    assert r.passed
+
+
+def test_implicit_cell_fails_when_a_stated_arg_is_wrong(messy_specs) -> None:
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(
+        register_style="terse/one_arg_implicit",
+        gt_args={"query": "open widgets", "limit": 10},
+    )
+    fn = scripted([[call("search_widgets", {"query": "closed widgets"})] * 5])
+    r = roundtrip(t, nd, fn, k=5)
+    assert not r.passed
+
+
+def test_implicit_cell_fails_when_verifier_recovers_nothing(messy_specs) -> None:
+    """The subset bound: omitting more than the one implicit argument fails."""
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(
+        register_style="terse/one_arg_implicit",
+        gt_args={"query": "open widgets", "limit": 10},
+    )
+    fn = scripted([[call("search_widgets", {})] * 5])
+    r = roundtrip(t, nd, fn, k=5)
+    assert not r.passed
+
+
+def test_all_stated_cells_still_require_exact_args(messy_specs) -> None:
+    nd = [strip_descriptions(s) for s in messy_specs]
+    t = task(register_style="terse/all_args_stated", gt_args={"query": "open widgets"})
+    fn = scripted([[call("search_widgets", {})] * 5])
+    r = roundtrip(t, nd, fn, k=5)
+    assert not r.passed
