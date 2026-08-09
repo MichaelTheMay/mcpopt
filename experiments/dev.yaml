@@ -1,8 +1,10 @@
 # Cheap smoke test: measure functionality without full E1 cost.
-# Use this once to check that synthesis, baseline, and optimization loop work end-to-end.
-# Expected cost: ~$2-3 with Grok-3. After confirming sanity bands are met, delete this and run experiments/e1/*.yaml for real results.
+# Runs against the filesystem server — the plan's designated DEV server (§4.4):
+# no credentials needed, Tier-A harvest works, never used in headline results.
+# Expected cost: well under $1 with Grok-3. After sanity bands pass, delete this
+# and run experiments/e1/*.yaml against the frozen eval servers for real results.
 
-server: "npx:@modelcontextprotocol/server-github"
+server: "npx:@modelcontextprotocol/server-filesystem /tmp/sandbox"
 
 models:
   # Grok-3 is what we test against (Grok-2 doesn't exist in the xAI API yet).
@@ -19,7 +21,7 @@ eval:
   review_budget: 0.15
   distractors: 5
   entropy_flag_bits: 0.7
-  roundtrip_k: 2          # Instead of 5 — cuts gate cost by 60%
+  roundtrip_k: 3          # Instead of 5 — cheaper, and the smallest k where the med difficulty bin is reachable
   max_harvest_calls: 10   # Tier A grounding, capped
   seed: 0
 
@@ -36,8 +38,7 @@ optimize:
   gate_enabled: true
   mode: pair
 
-classify_overrides:
-  delete_repo: destructive
+classify_overrides: {}
 
-budget_usd: 2             # Hard stop (you'll spend ~$0.50-1)
+budget_usd: 5             # Hard stop; the 3-round optimizer smoke lands ~$2-3 total
 cache_dir: .cache/mcpopt

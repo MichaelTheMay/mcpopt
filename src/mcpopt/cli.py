@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 import typer
+from dotenv import load_dotenv
 
 from . import introspect
 from .classify import classify
@@ -15,6 +16,9 @@ from .config import independence_warning, load_config
 from .llm import BudgetTracker, DiskCache, litellm_completion
 from .models import dump_jsonl, load_jsonl
 from .sampler import sample_calls
+
+# API keys live in a gitignored .env; load it so every command sees them.
+load_dotenv()
 
 app = typer.Typer(
     add_completion=False,
