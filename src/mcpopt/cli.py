@@ -297,6 +297,7 @@ def optimize(
         config=cfg.to_optimize_config(),
     )
 
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(result.descriptions, indent=2), encoding="utf-8")
     write_log_jsonl(Path(run_dir) / "candidates.jsonl", result.log_rows())
 

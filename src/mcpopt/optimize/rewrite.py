@@ -16,7 +16,7 @@ suggestion.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -74,12 +74,17 @@ def schema_param_names(spec: ToolSpec) -> set[str]:
     return names
 
 
-def validate_candidate(spec: ToolSpec, new_description: str) -> list[Violation]:
+def validate_candidate(
+    spec: ToolSpec, new_description: str, known_names: Iterable[str] = ()
+) -> list[Violation]:
     """Enforce the §5.2.3 constraints in code.
 
     Four checks: the description is non-empty, fits the token cap, does not
     rename a parameter the schema declares, and does not reference a parameter
-    the schema does not have.
+    the schema does not have. ``known_names`` are identifiers a description may
+    legitimately mention beyond its own parameters — above all the server's
+    tool names, because a pair-wise rewrite is *required* to say "use X
+    instead of Y" and must not be rejected for naming its sibling.
     """
     violations: list[Violation] = []
     text = new_description.strip()
@@ -94,7 +99,7 @@ def validate_candidate(spec: ToolSpec, new_description: str) -> list[Violation]:
             Violation("too_long", f"{tokens} tokens exceeds the {DESC_TOKEN_CAP} cap")
         )
 
-    declared = schema_param_names(spec)
+    declared = schema_param_names(spec) | {n.lower() for n in known_names}
     mentioned = {m for group in _PARAM_MENTION.findall(text.lower()) for m in group if m}
     invented = {m for m in mentioned if m not in declared and "_" in m}
     if invented:
@@ -131,7 +136,7 @@ def validate(
         if spec is None:
             violations.append(Violation("unknown_tool", f"{name} is not a tool on this server"))
             continue
-        violations.extend(validate_candidate(spec, text))
+        violations.extend(validate_candidate(spec, text, known_names=by_name.keys()))
 
     merged = {s.name: candidate.descriptions.get(s.name, s.description) for s in specs}
     violations.extend(validate_block(specs, merged, block_cap))
