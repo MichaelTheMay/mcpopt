@@ -1,0 +1,361 @@
+\documentclass[11pt]{article}
+
+% arXiv-friendly single-column preamble
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+\usepackage[numbers,sort&compress]{natbib}
+
+% Bracketed placeholders for numbers that come from report.py.
+% Every \RES{} must be resolved from a logged run before submission.
+\newcommand{\RES}[1]{\textcolor{red}{[#1]}}
+
+\lstset{basicstyle=\ttfamily\small, breaklines=true, frame=single}
+
+\title{Optimizing the Tool Interface: Automatic Description Rewriting\\
+with Synthesized, Verifier-Gated Evals for MCP Agents}
+\author{Michael May\\Independent Researcher\\\texttt{michael.mm.may@gmail.com}}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Tool descriptions mediate every agent--tool interaction, yet they are written
+once and never measured. We present \textsc{mcpopt}, an open-source system that
+(i) synthesizes verifier-gated tool-use evaluations for arbitrary Model Context
+Protocol (MCP) servers via ground-truth-first back-translation with
+$\leq$\RES{flag rate}\% of items routed to human review, and (ii) optimizes tool
+descriptions under an eval-gated acceptance loop. Across \RES{N} servers,
+optimization improves tool-selection accuracy by \RES{X} points (95\% CI
+\RES{[a,b]}) on held-out tasks. Gains transfer across \RES{K} model families
+(\RES{Y} points on models not used during optimization), indicating that the
+rewritten descriptions encode model-agnostic interface semantics rather than
+quirks of the optimizing model. Ablations show that removing the eval-gated
+acceptance check degrades performance by \RES{Z} points within \RES{N} rounds,
+empirically isolating the self-confirming-loop failure mode that any
+self-improvement system must avoid. Code, eval sets, and all run logs are
+released.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+An agent's view of a tool is its description. When a large language model
+decides which of an MCP server's tools to call and with what arguments, the
+tool description is the only prompt surface standing between the user's request
+and the call that gets made. Descriptions are written by server authors,
+typically once, under no measurement pressure: nothing in the MCP ecosystem
+tells an author that \texttt{search\_issues} and \texttt{list\_issues} are
+being confused by every agent that connects, or that an argument's semantics
+are systematically misread.
+
+This paper treats tool descriptions as an unoptimized prompt surface and asks
+whether they can be improved automatically, with measured and transferable
+gains. Two obstacles make this harder than generic prompt optimization. First,
+\emph{there is no eval}: an arbitrary MCP server ships no labeled tasks, so
+anything the optimizer scores against must be synthesized --- and if the
+synthesized tasks are generated from the very descriptions being optimized,
+the target leaks into the metric. Second, \emph{self-improvement loops
+self-confirm}: a rewriter scored by an unverified signal can drift toward
+descriptions that are easier for the loop to reward rather than better for
+downstream agents.
+
+We contribute a system, \textsc{mcpopt}, that addresses both obstacles by
+construction:
+
+\begin{enumerate}
+\item \textbf{Transferable eval synthesis} (\S\ref{sec:synthesis}).
+Ground-truth-first back-translation: sample schema-valid tool calls, ground
+argument values in data harvested from the live server, then generate the
+natural-language request that would produce exactly that call. A structural
+firewall guarantees the generator never sees tool descriptions. Round-trip
+verification by a separate verifier model, an ambiguity/entropy gate, and a
+rule-based review router hold human review to $\leq$20\% of items.
+\item \textbf{An eval-gated description optimizer} (\S\ref{sec:optimizer}).
+Failure clustering over an opt-train split, pair-wise rewriting of mutually
+confusable descriptions, and an acceptance gate that admits a rewrite only if
+it improves selection accuracy on a held-out opt-dev split by $\geq 2$ points
+without degrading any other metric. The gate is the load-bearing component:
+we ablate it and measure the drift it prevents.
+\end{enumerate}
+
+On \RES{N} public MCP servers, the optimizer lifts tool-selection accuracy by
+\RES{X} points (95\% CI \RES{[a,b]}, paired bootstrap) on held-out tasks, with
+gains of \RES{Y} points when the frozen descriptions are evaluated under model
+variants never used during optimization
+(\S\ref{sec:results}).
+
+\paragraph{Scope.} This is automated prompt optimization for a specific,
+underexamined surface. We make no claims about weight-level self-improvement.
+The harness is a minimal tool-use loop, not an agent framework; write- and
+destructive-classified tools are never executed (calls are captured and scored
+in dry-run). v1 covers single-call tasks; multi-tool chains are future work.
+
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Prompt optimization.} OPRO~\citep{yang2023opro} uses an LLM as an
+optimizer over prompt text against a scored task set;
+DSPy~\citep{khattab2023dspy} and MIPRO~\citep{opsahlong2024mipro} compile and
+optimize prompt programs against metrics; PromptBreeder~\citep{fernando2023promptbreeder}
+evolves prompts with self-referential mutation. All assume an evaluation set
+exists. Our setting inverts the hard part: the surface being optimized (tool
+descriptions) ships with no evals, so synthesis under leakage constraints is
+the first contribution, and the optimizer consumes it.
+
+\paragraph{Tool-use benchmarks.} BFCL~\citep{berkeley2024bfcl},
+ToolBench~\citep{qin2023toolllm}, API-Bank~\citep{li2023apibank}, and
+Gorilla~\citep{patil2023gorilla} measure tool selection and argument fidelity
+against fixed, hand-curated API sets. They evaluate models; we evaluate (and
+rewrite) the \emph{interface}, generating a fresh eval set per server so that
+arbitrary MCP servers --- not benchmark APIs --- can be measured.
+
+\paragraph{Synthetic data generation.} Self-Instruct~\citep{wang2022selfinstruct}
+and instruction back-translation~\citep{li2023selfalignment} generate
+instructions from outputs. Our synthesis is back-translation with a
+ground-truth-first twist: the tool call is sampled and grounded before the
+instruction is written, so every task carries an exact, schema-valid label by
+construction rather than by post-hoc verification alone.
+
+\paragraph{Self-rewarding and gate failure.} Self-rewarding
+LMs~\citep{yuan2024selfrewarding} and related saturation analyses document how
+loops that score themselves drift. Our acceptance gate is the explicit
+countermeasure; the E3 ablation (\S\ref{sec:results}) quantifies the failure
+mode in our setting rather than assuming it away.
+
+\section{Method: Eval Synthesis}
+\label{sec:synthesis}
+
+\begin{figure}[t]
+\centering
+% Generated from paper/figures/pipeline.mmd (mermaid -> SVG -> PDF)
+\fbox{\parbox{0.9\linewidth}{\centering\vspace{2em}
+\RES{Fig 1: two-lane pipeline diagram; synthesis lane and optimization lane
+separated by the description firewall; gate icons at each quality check}
+\vspace{2em}}}
+\caption{The \textsc{mcpopt} pipeline. The synthesis lane (top) never reads
+tool descriptions; the optimization lane (bottom) never sees eval-generation
+prompts. The firewall between them is enforced structurally in code.}
+\label{fig:pipeline}
+\end{figure}
+
+Given an MCP server, synthesis produces a labeled task set
+$\{(\text{nl\_task}, \text{gt\_tool}, \text{gt\_args})\}$ in five stages.
+
+\subsection{Schema normalization and classification}
+Tools are introspected over the MCP protocol and normalized into flat
+parameter specifications (required/optional, enums, formats, nested objects,
+\texttt{anyOf} unions). Each tool is classified
+read/write/destructive by a name-verb heuristic pass, an LLM pass for
+ambiguous cases, and a user override block; write- and destructive-classified
+tools are excluded from execution everywhere in the pipeline.
+
+\subsection{Ground-truth-first sampling and argument grounding}
+\label{sec:grounding}
+For each tool we sample schema-valid argument sets (enums uniformly; strings
+by declared format; numerics within bounds; optional parameters with
+$p{=}0.5$). Sampled placeholder values are then grounded in three tiers with
+resolution order A $>$ B $>$ C, recorded per argument:
+\textbf{Tier A} (self-grounding): read-only tools are executed with permissive
+arguments and returned entity IDs, names, paths, and dates are harvested into
+a value pool keyed by semantic type (capped at 25 calls per server, logged for
+reproducibility). \textbf{Tier B}: a user-supplied seed file mapping semantic
+types to real values. \textbf{Tier C}: LLM-invented values from schema alone;
+every Tier-C argument is tagged and its task auto-routed to review if it fails
+round-trip verification.
+
+\subsection{Back-translation under a structural firewall}
+\label{sec:firewall}
+A generator model receives the tool \emph{schema with the description field
+deleted} plus the sampled call, and writes the user request that would produce
+exactly that call. The deletion is enforced by module signature: the
+back-translation module accepts a \texttt{ToolSpecNoDesc} type from which the
+description is structurally unreachable, and a unit test asserts no
+description text appears in any generation prompt. This is the firewall that
+prevents the optimization target from leaking into the eval
+(Fig.~\ref{fig:pipeline}). Generation is stratified over a register matrix
+\{terse, verbose, typo-injected, indirect\} $\times$ \{all args stated, one
+arg implicit\} to prevent clustered sameness.
+
+\subsection{Confusion pairs and distractors}
+Tools are embedded from name, parameter names, and schema-derived summaries
+(never descriptions); the top-$k$ cosine-similar pairs yield boundary tasks
+(clearly tool-X, clearly tool-Y, and deliberately near the decision boundary,
+labeled hard). Five distractor tasks per server that no tool can satisfy
+(ground truth: refuse/ask) feed the unnecessary-call metric.
+
+\subsection{Quality gates and review routing}
+\label{sec:gates}
+Each task passes through: (i) a \textbf{round-trip gate} --- a verifier model
+receives the task and the full tool list (schemas only) and must recover
+(tool, args); exact tool match plus normalized argument match passes;
+(ii) an \textbf{entropy gate} --- recovery is run $k$ times at $T{=}0.8$ and
+task entropy over chosen tools $>0.7$ bits flags ambiguity; (iii)
+\textbf{schema validation} on ground-truth arguments (a failure is a synthesis
+bug, never hand-patched); and (iv) difficulty binning by pass-at-$k$
+(headline metrics are reported on medium+hard so easy items cannot inflate
+results). A seven-rule router sends items to auto-accept, human review, or
+auto-reject-and-regenerate; the review budget tightens the entropy threshold
+until the flagged fraction fits $\leq$20\%.
+
+\paragraph{Verifier independence.} The round-trip verifier is drawn from a
+\emph{different model family} than the generator, so the gate is a genuine
+cross-family check rather than an echo of the generator's own phrasing
+priors. To bound residual label error we additionally hand-audit \RES{30}
+items per server and report the estimated label-error rate of \RES{e}\%
+alongside every headline number (\S\ref{sec:setup}).
+
+\section{Method: Description Optimization}
+\label{sec:optimizer}
+
+\begin{algorithm}[t]
+\caption{Eval-gated description optimization}
+\label{alg:loop}
+\begin{algorithmic}[1]
+\State split synthetic set 70/30 into opt-train / opt-dev (stratified)
+\For{round $= 1 \ldots R_{\max}$}
+  \State run agent on opt-train; collect failures
+  \State cluster failures: selection errors by (gt\_tool, chosen\_tool);
+         argument errors by (tool, param)
+  \For{each of the top $C$ clusters by frequency $\times$ severity}
+    \State propose 3 candidate rewrites (pair-wise; \S\ref{sec:rewriter})
+    \For{each candidate, in severity order}
+      \State evaluate on opt-dev
+      \If{$\Delta$selection $\geq 2.0$ \textbf{and} no metric degrades $> 1.0$
+          \textbf{and} token caps hold}
+        \State accept; re-evaluate opt-dev before next acceptance
+        \State re-check every pair sharing a rewritten tool (neighbor regression)
+      \EndIf
+    \EndFor
+  \EndFor
+  \State early-stop after 3 rounds with no accepted candidate (plateau)
+\EndFor
+\State evaluate once on held-out + full synthetic test; report those numbers only
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Failure clustering}
+The agent under test runs the opt-train split with current descriptions;
+failures are collected as (task, gt\_tool, chosen\_tool, gt\_args,
+emitted\_args, transcript) and clustered by failure signature. Selection
+errors are keyed on the ordered (gt\_tool, chosen\_tool) pair --- confusion is
+directional --- and argument errors on (tool, param).
+
+\subsection{Pair-wise rewriting}
+\label{sec:rewriter}
+For a (gt, chosen) confusion cluster the rewriter receives both tool specs,
+both current descriptions, five representative failure transcripts, and three
+successes (so the rewrite does not break what works), and must rewrite
+\emph{both} descriptions so each states what it does, when to use it instead
+of the other, and the argument semantics that caused errors. Constraints are
+enforced post-hoc in code, not by trusting the prompt: $\leq$120 tokens per
+description, $\leq$1{,}800 tokens for the total tool block, no parameter
+renaming, no claimed capabilities absent from the schema (regex + schema
+cross-check). Single-tool rewriting is kept behind a flag purely for the E4
+ablation.
+
+\subsection{The acceptance gate}
+A candidate is accepted iff selection accuracy on opt-dev improves by
+$\geq$2.0 points, no metric degrades by more than 1.0 point, and token budgets
+hold. Acceptance is greedy per cluster in severity order, with opt-dev
+re-evaluated after every acceptance because interactions between edits are
+real. Every candidate --- accepted or not --- is logged with its measured
+deltas; this log is the source of the edit-type analysis in
+\S\ref{sec:analysis}. Opt-dev numbers are the gate's training signal and are
+never reported; a structural check in the reporting module refuses to emit
+opt-dev results in paper scope.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\paragraph{Servers.} \RES{Final server table: dev servers (filesystem, sqlite)
+used only while building; frozen eval servers with tool counts. The plan
+nominates github, google-maps, slack, plus one community server; final
+selection recorded here from the committed experiment configs.}
+
+\paragraph{Models.} Roles are deliberately split across model families:
+generation at $T{=}0.9$ by \RES{generator model}, round-trip verification by
+\RES{verifier model, different family}, the agent under test at $T{=}0$ by
+\RES{agent model}, and rewriting by \RES{rewriter model} (low volume, highest
+capability). The transfer experiment (E2) evaluates frozen descriptions under
+three model families --- \RES{frontier-class, open-weight 70B-class, and
+small 8B-class} --- none of which alter the descriptions. Every request is
+cached on (model, prompt, params); all runs are resumable from JSONL logs;
+each experiment is one committed YAML config.
+
+\paragraph{Metrics (locked before any run).}
+\begin{itemize}
+\item \textbf{Tool selection accuracy}: first tool call names gt\_tool / all
+tasks (headline; reported on medium+hard).
+\item \textbf{Argument accuracy}: normalized exact-match on gt\_args,
+conditioned on correct selection.
+\item \textbf{Calls-to-completion}: mean tool calls until correct terminal
+call (cap 4).
+\item \textbf{Unnecessary-call rate}: calls emitted on distractor tasks /
+distractor tasks.
+\end{itemize}
+These are never collapsed into a composite: selection and argument accuracy
+respond to different description edits, and the analysis depends on seeing
+them move independently.
+
+\paragraph{Statistics.} Paired bootstrap over tasks (10{,}000 resamples), mean
+delta with 95\% CI for every comparison; McNemar's test for paired selection
+accuracy; significance bar: CI excluding zero. Power: $\geq$150 synthetic
+tasks per server (medium+hard $\geq$90) so a 5-point selection delta is
+detectable.
+
+\paragraph{Experiments.} E1: baseline vs.\ optimized on all eval servers,
+synthetic test + holdout. E2: 3-family transfer matrix (descriptions
+frozen, harness re-run per model). E3: gate-disabled ablation. E4: single-tool
+vs.\ pair-wise rewriting. E5: extended 12-round run with a hand-classified
+residual-failure taxonomy. E6: synthetic--holdout agreement correlation.
+
+\section{Results}
+\label{sec:results}
+
+\RES{E1 main table: per-server, per-metric deltas with CIs (Tab.~3). Transfer
+matrix heatmap (Fig.~3). E3/E4 ablation bars (Fig.~4). E5 plateau curve +
+residual taxonomy (Fig.~5). E6 correlation. All generated by report.py from
+frozen run logs; no hand-entered numbers.}
+
+\section{Analysis}
+\label{sec:analysis}
+
+\RES{Which edit types moved which metric, from the acceptance-gate log; three
+before/after description case studies; tokens-per-point-of-accuracy analysis
+answering `the descriptions just got longer' with data.}
+
+\section{Limitations}
+\label{sec:limitations}
+
+\textbf{Synthetic distribution vs.\ real usage.} Tasks are back-translated
+from sampled calls, not mined from production traces; the E6
+synthetic--holdout correlation bounds but does not eliminate this gap.
+\textbf{Verifier bias.} Even with cross-family verification, the round-trip
+gate model can leak its own quirks into labels; we rotate the gate model per
+server half and report a hand-audited label-error estimate per server.
+\textbf{Single-call tasks.} v1 has no multi-tool chains; trajectory-level
+metrics require a chain sampler (future work).
+\textbf{English-only; API cost of the gate.} Synthesis and verification are
+English-only, and the round-trip gate is the dominant API cost driver
+(\RES{cost table}).
+
+\section*{Reproducibility}
+Code (MIT), per-server eval sets with provenance, every experiment YAML, and
+all cached run logs are released at
+\url{https://github.com/MichaelTheMay/mcpopt}. One script
+(\texttt{experiments/run\_all.sh}) regenerates every table and figure from
+cached logs alone.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}
