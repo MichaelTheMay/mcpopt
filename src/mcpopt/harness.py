@@ -186,6 +186,7 @@ def score(task: TaskRecord, trace: Trace) -> TaskOutcome:
         task_id=task.id,
         difficulty=task.difficulty,
         source=task.source,
+        register_style=task.register_style,
         gt_tool=task.gt_tool,
         first_tool=trace.first_tool,
         emitted_args=trace.first_args,
