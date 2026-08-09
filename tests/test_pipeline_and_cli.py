@@ -156,3 +156,104 @@ def test_every_documented_command_exists() -> None:
     help_text = runner.invoke(app, ["--help"]).output
     for cmd in ("inspect", "sample", "evals", "review", "baseline", "optimize", "eval", "report"):
         assert cmd in help_text, f"{cmd} missing from the CLI"
+
+
+# --------------------------------------------------------------------------- #
+# The ablation flags have to survive the CLI, not just load_config
+# --------------------------------------------------------------------------- #
+
+
+def _optimize_config_seen_by_the_loop(monkeypatch, argv):
+    """Run `mcpopt optimize` far enough to capture the config the loop receives."""
+    import mcpopt.cli as cli_mod
+    from mcpopt.optimize.loop import OptimizeResult
+
+    captured = {}
+
+    def fake_optimize(specs, train_fn, dev_fn, completion, **kwargs):
+        captured["config"] = kwargs.get("config")
+        return OptimizeResult({}, {}, [], "captured")
+
+    monkeypatch.setattr("mcpopt.optimize.loop.optimize", fake_optimize)
+    monkeypatch.setattr(cli_mod, "_completion", lambda cfg: lambda *a, **k: "")
+    result = runner.invoke(app, argv)
+    return captured.get("config"), result
+
+
+def test_a_config_alone_switches_off_the_gate(tmp_path, monkeypatch) -> None:
+    """E3 must be one committed file plus one command, with no flags."""
+    from mcpopt.models import TaskRecord, dump_jsonl
+
+    evals = tmp_path / "e.jsonl"
+    dump_jsonl(
+        [
+            TaskRecord(id=str(i), nl_task="find widgets", gt_tool="search_widgets", review="auto")
+            for i in range(10)
+        ],
+        str(evals),
+    )
+    cfg = tmp_path / "gate_off.yaml"
+    cfg.write_text("optimize:\n  gate_enabled: false\n  mode: single\n")
+
+    config, result = _optimize_config_seen_by_the_loop(
+        monkeypatch,
+        [
+            "optimize",
+            FIXTURE,
+            "--evals",
+            str(evals),
+            "-c",
+            str(cfg),
+            "-o",
+            str(tmp_path / "d.json"),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ],
+    )
+    assert config is not None, result.output
+    assert config.gate_enabled is False, "the CLI discarded the config's ablation setting"
+    assert config.mode == "single"
+
+
+def test_an_explicit_flag_still_beats_the_config(tmp_path, monkeypatch) -> None:
+    from mcpopt.models import TaskRecord, dump_jsonl
+
+    evals = tmp_path / "e.jsonl"
+    dump_jsonl(
+        [
+            TaskRecord(id=str(i), nl_task="t", gt_tool="search_widgets", review="auto")
+            for i in range(10)
+        ],
+        str(evals),
+    )
+    cfg = tmp_path / "gate_off.yaml"
+    cfg.write_text("optimize:\n  gate_enabled: false\n")
+
+    config, _ = _optimize_config_seen_by_the_loop(
+        monkeypatch,
+        [
+            "optimize",
+            FIXTURE,
+            "--evals",
+            str(evals),
+            "-c",
+            str(cfg),
+            "--gate",
+            "-o",
+            str(tmp_path / "d.json"),
+            "--run-dir",
+            str(tmp_path / "run"),
+        ],
+    )
+    assert config is not None and config.gate_enabled is True
+
+
+def test_the_shipped_ablation_configs_do_what_they_say(tmp_path, monkeypatch) -> None:
+    """Guards experiments/e3 and experiments/e4 against silently becoming E1 reruns."""
+    from mcpopt.config import load_config
+
+    e3 = load_config("experiments/e3/gate_off.yaml").to_optimize_config()
+    e4 = load_config("experiments/e4/single_tool.yaml").to_optimize_config()
+    assert e3.gate_enabled is False and e3.mode == "pair"
+    assert e4.gate_enabled is True and e4.mode == "single"
+    assert load_config("experiments/e5/extended.yaml").to_optimize_config().max_rounds == 12

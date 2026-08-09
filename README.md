@@ -29,7 +29,7 @@ mcpopt optimize npx:@modelcontextprotocol/server-github --evals evals/github.jso
 
 # 5. Apply the optimized descriptions and re-measure, on any model
 mcpopt eval npx:@modelcontextprotocol/server-github --descriptions descriptions.json --model gpt-4o
-mcpopt report runs/
+mcpopt report runs/          # list the reports written so far
 ```
 
 ## How it works
