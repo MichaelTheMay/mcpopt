@@ -1,0 +1,35 @@
+%% Fig 1: two-lane pipeline with the description firewall.
+%% Render: mmdc -i pipeline.mmd -o pipeline.svg && rsvg-convert -f pdf -o pipeline.pdf pipeline.svg
+flowchart TB
+    subgraph SYN["Synthesis lane (never sees descriptions)"]
+        direction LR
+        A[MCP server] --> B[Schema introspection\n+ classification]
+        B --> C[Schema-valid\ncall sampling]
+        C --> D[Argument grounding\nTier A > B > C]
+        D --> E[Back-translation\nToolSpecNoDesc]
+        E --> F{{Round-trip gate}}
+        F --> G{{Entropy gate}}
+        G --> H{{Schema check}}
+        H --> I[Review router\nR1-R7]
+        I --> J[(Labeled eval set)]
+    end
+
+    FW[/"DESCRIPTION FIREWALL — enforced by module signature + unit tests"/]
+
+    subgraph OPT["Optimization lane (never sees eval-generation prompts)"]
+        direction LR
+        K[Agent on opt-train] --> L[Failure clustering\nby signature]
+        L --> M[Pair-wise rewriter\ntoken caps, no renaming]
+        M --> N{{Acceptance gate\n+2.0 sel, no -1.0 any}}
+        N -->|accept| O[(Optimized\ndescriptions)]
+        N -->|reject| L
+    end
+
+    J --> K
+    SYN ~~~ FW ~~~ OPT
+
+    style FW fill:#f8d7da,stroke:#721c24,stroke-width:2px
+    style F fill:#fff3cd
+    style G fill:#fff3cd
+    style H fill:#fff3cd
+    style N fill:#fff3cd
