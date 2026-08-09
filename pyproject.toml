@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcpopt"
-version = "0.1.0"
+version = "0.5.0"
 description = "Synthesize verifier-gated tool-use evals for any MCP server and auto-optimize tool descriptions with measured, transferable gains."
 readme = "README.md"
 license = { text = "MIT" }
@@ -62,4 +62,4 @@ addopts = "-q"
 
 [tool.coverage.run]
 source = ["src/mcpopt"]
-omit = ["src/mcpopt/review/app.py", "src/mcpopt/cli.py"]
+omit = []

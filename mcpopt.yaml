@@ -1,0 +1,48 @@
+# mcpopt configuration. Copy to your project root and edit.
+# Every experiment is one committed copy of this file plus one command, so the
+# config that produced a result stays recoverable from git.
+
+server: "npx:@modelcontextprotocol/server-github"
+
+models:
+  # Any litellm-supported provider works. Defaults target xAI; set XAI_API_KEY.
+  backtranslate: xai/grok-4      # generation, run hot for phrasing diversity
+  roundtrip: xai/grok-3          # the verifier, k=5 at T=0.8
+  agent: xai/grok-4              # under test, T=0
+  rewriter: xai/grok-4           # low volume, high leverage: spend here
+  classify: xai/grok-3           # ambiguous read/write/destructive calls only
+
+  # The round-trip gate is meant to be an INDEPENDENT verifier, which means a
+  # different model family from back-translation. Sharing a provider (as the
+  # defaults above do) makes the gate closer to an echo: mcpopt warns, and you
+  # should hand-audit a sample and report the label-error rate. Setting
+  # roundtrip to another provider (openai/..., anthropic/..., together/...)
+  # removes the caveat.
+
+eval:
+  n_tasks: 200
+  review_budget: 0.20            # loosens the entropy gate until flags fit
+  distractors: 5                 # tasks no tool can satisfy; feeds unnecessary-call rate
+  entropy_flag_bits: 0.7
+  roundtrip_k: 5
+  max_harvest_calls: 25          # hard cap on Tier-A read calls per server
+  seed: 0
+
+optimize:
+  max_rounds: 8
+  plateau_rounds: 3              # stop after this many rounds with nothing accepted
+  accept_min_gain: 2.0           # selection points required on opt-dev
+  max_regression: 1.0            # no metric may fall further than this
+  desc_token_cap: 120            # enforced in code, not by asking the model nicely
+  block_token_cap: 1800
+  candidates_per_round: 3
+  clusters_per_round: 3
+  gate_enabled: true             # false is the E3 ablation
+  mode: pair                     # single is the E4 ablation
+
+# Correct the classifier where it guesses wrong. These win unconditionally.
+classify_overrides:
+  delete_repo: destructive
+
+budget_usd: 60                   # hard stop per run, not a guideline
+cache_dir: .cache/mcpopt

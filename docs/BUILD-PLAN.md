@@ -40,7 +40,19 @@ Shipping the library is a prerequisite for the research, not a substitute for it
 | 6 | `phase3/harness` | `harness.py`, disk cache | Deterministic replay from cache; dry-run never executes write/destructive tools | v0.3.0 |
 | 7 | `phase4/optimizer` | `optimize/{cluster,rewrite,accept,loop}.py` | Constraint enforcement in code (token caps, no param renaming, no invented capabilities); gate rejects a regressing candidate; plateau stop fires | v0.4.0 |
 | 8 | `phase2/review-ui` | `review/app.py` | Route/decision persistence to JSONL with reviewer and timestamp | |
-| 9 | `phase6/cli-report` | full `cli.py`, `report.py`, `mcpopt.yaml`, experiment YAMLs, `run_all.sh` | CLI smoke tests against the fixture server; report renders from a synthetic run log | v0.5.0 |
+| 9 | `phase6/cli-report-review` | full `cli.py`, `report.py`, `config.py`, `pipeline.py`, `review/app.py`, `mcpopt.yaml`, experiment YAMLs, `run_all.sh` | CLI smoke tests against the fixture server; report scope guard; review decisions persist | v0.5.0 |
+
+All nine units are merged. What remains is not code.
+
+## What is left
+
+1. **Run the baselines and check the sanity bands.** Baseline selection accuracy between 55% and
+   85%, and synthetic within 8 points of holdout. Both are reasons to stop and fix rather than
+   proceed and caveat.
+2. **Resolve the verifier-independence question** (see below) before any headline run.
+3. **E1 through E6**, per `experiments/README.md`. E2 and E3 are the ones that make this a paper.
+4. **Write the paper** from the generated tables. Every figure comes from `report.py`; nothing is
+   hand-made.
 
 ## Model configuration
 
