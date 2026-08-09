@@ -10,6 +10,7 @@ from mcpopt.metrics import (
     TaskOutcome,
     align,
     args_match,
+    args_stated_match,
     compute,
     estimate_tokens,
     filter_headline,
@@ -260,3 +261,59 @@ def test_tokens_per_point_is_undefined_without_a_gain() -> None:
 def test_estimate_tokens_is_monotonic_and_zero_for_empty() -> None:
     assert estimate_tokens("") == 0
     assert estimate_tokens("a" * 40) > estimate_tokens("a" * 4)
+
+
+# --------------------------------------------------------------------------- #
+# Argument-match modes and headline filtering (mirror of the gate's modes)
+# --------------------------------------------------------------------------- #
+
+
+def test_stated_match_allows_exactly_one_omitted_argument() -> None:
+    gt = {"path": "/a.txt", "head": 10}
+    assert args_stated_match(gt, {"path": "/a.txt"})
+    assert args_stated_match(gt, gt)
+    assert not args_stated_match(gt, {})  # omitting two is not implicit, it is empty
+    assert not args_stated_match(gt, {"path": "/b.txt"})  # a stated arg must match
+    assert not args_stated_match(gt, {"path": "/a.txt", "tail": 5})  # no invented keys
+
+
+def test_implicit_register_tasks_score_args_on_the_stated_subset() -> None:
+    o = TaskOutcome(
+        task_id="t",
+        register_style="terse/one_arg_implicit",
+        gt_tool="read_file",
+        first_tool="read_file",
+        gt_args={"path": "/a.txt", "head": 10},
+        emitted_args={"path": "/a.txt"},
+    )
+    assert o.args_correct
+
+
+def test_confusion_tasks_are_excluded_from_the_argument_metric() -> None:
+    outcomes = [
+        outcome("1", correct=True, args_ok=True),
+        TaskOutcome(
+            task_id="c",
+            source="confusion",
+            gt_tool="a",
+            first_tool="a",
+            gt_args={},
+            emitted_args={"x": 1},
+        ),
+    ]
+    m = compute(outcomes)
+    assert m.argument_accuracy == 1.0  # the confusion task does not dilute it
+    assert m.selection_accuracy == 1.0  # but it still counts for selection
+
+
+def test_headline_filter_never_drops_distractors() -> None:
+    outcomes = [
+        TaskOutcome(task_id="d", difficulty="easy", gt_tool=None, made_any_call=True),
+        TaskOutcome(task_id="e", difficulty="easy", gt_tool="a", first_tool="a"),
+        TaskOutcome(task_id="h", difficulty="hard", gt_tool="a", first_tool="a"),
+    ]
+    kept = filter_headline(outcomes)
+    assert [o.task_id for o in kept] == ["d", "h"]
+    m = compute(kept)
+    assert m.n_distractors == 1
+    assert m.unnecessary_call_rate == 1.0
