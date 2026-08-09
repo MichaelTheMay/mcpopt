@@ -50,10 +50,24 @@ def test_cosine_endpoints() -> None:
     assert cosine([0, 0], [1, 1]) == 0.0
 
 
-def test_hashing_embed_is_deterministic_within_a_process() -> None:
-    a = hashing_embed(["list widgets"])
-    b = hashing_embed(["list widgets"])
-    assert a == b
+def test_hashing_embed_is_stable_across_processes() -> None:
+    """Salted hashing would mine different pairs every run and drift the eval set."""
+    import subprocess
+    import sys
+
+    script = (
+        "from mcpopt.confuse import hashing_embed;"
+        "print(sum(i * v for i, v in enumerate(hashing_embed(['list widgets'])[0])))"
+    )
+    runs = {
+        subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True, check=True
+        ).stdout.strip()
+        for _ in range(2)
+    }
+    assert len(runs) == 1
+    local = sum(i * v for i, v in enumerate(hashing_embed(["list widgets"])[0]))
+    assert str(local) == runs.pop()
 
 
 def test_similar_schemas_rank_above_dissimilar_ones() -> None:

@@ -53,10 +53,16 @@ class RoundTripResult:
     args_passes: int
     entropy_bits: float
 
+    k: int = ROUNDTRIP_K
+
     @property
     def passed(self) -> bool:
-        """Pass means the majority sample recovered both the tool and the args."""
-        return self.tool_passes > ROUNDTRIP_K // 2 and self.args_passes > 0
+        """Pass means the majority sample recovered both the tool and the args.
+
+        Compares against the k actually used, not the module default: calling
+        with k=3 must still mean a majority, not unanimity.
+        """
+        return self.tool_passes > self.k // 2 and self.args_passes > 0
 
     @property
     def pass_at_k(self) -> int:
@@ -118,6 +124,7 @@ def roundtrip(
         tool_passes=tool_passes,
         args_passes=args_passes,
         entropy_bits=tool_entropy(tools),
+        k=k,
     )
 
 
@@ -142,13 +149,17 @@ def _schemas_json(specs: Sequence[ToolSpecNoDesc]) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def bin_difficulty(pass_at_k: int, roundtrip_passed: bool, k: int = ROUNDTRIP_K) -> str:
-    """5/5 easy, 3-4 medium, <=2 with a round-trip pass hard (plan §3.4)."""
+def bin_difficulty(pass_at_k: int, k: int = ROUNDTRIP_K) -> str:
+    """5/5 easy, 3-4 medium, <=2 hard (plan §3.4).
+
+    Bins are scaled to k so a cheaper k=3 gate still sorts sensibly rather than
+    calling everything hard.
+    """
     if pass_at_k >= k:
         return "easy"
-    if pass_at_k >= 3:
+    if pass_at_k >= math.ceil(0.6 * k):
         return "med"
-    return "hard" if roundtrip_passed else "hard"
+    return "hard"
 
 
 # --------------------------------------------------------------------------- #
@@ -331,5 +342,5 @@ def apply_gates(
         entropy=rt.entropy_bits,
         schema_ok=schema_ok(task, spec),
     )
-    task.difficulty = bin_difficulty(rt.pass_at_k, rt.passed, k=k)  # type: ignore[assignment]
+    task.difficulty = bin_difficulty(rt.pass_at_k, k=k)  # type: ignore[assignment]
     return task

@@ -98,6 +98,14 @@ def test_roundtrip_fails_when_tool_is_right_but_no_sample_has_right_args(messy_s
     assert r.tool_passes == 5 and r.args_passes == 0 and not r.passed
 
 
+def test_roundtrip_pass_means_majority_at_the_k_actually_used(messy_specs) -> None:
+    """With k=3, two of three is a pass. Comparing to the default k would demand 3/3."""
+    nd = [strip_descriptions(s) for s in messy_specs]
+    good = call("search_widgets", {"query": "open widgets"})
+    r = roundtrip(task(), nd, scripted([[good, good, call("list_widgets")]]), k=3)
+    assert r.tool_passes == 2 and r.passed
+
+
 def test_roundtrip_survives_unparseable_responses(messy_specs) -> None:
     nd = [strip_descriptions(s) for s in messy_specs]
     responses = ["I cannot help with that"] * 5
@@ -126,7 +134,14 @@ def test_roundtrip_prompt_never_contains_description_text(messy_specs) -> None:
     [(5, "easy"), (4, "med"), (3, "med"), (2, "hard"), (0, "hard")],
 )
 def test_difficulty_bins_match_the_spec(pass_at_5: int, expected: str) -> None:
-    assert bin_difficulty(pass_at_5, roundtrip_passed=True) == expected
+    assert bin_difficulty(pass_at_5) == expected
+
+
+def test_difficulty_bins_scale_with_k() -> None:
+    """A cheaper k=3 gate must still sort, not call everything hard."""
+    assert bin_difficulty(3, k=3) == "easy"
+    assert bin_difficulty(2, k=3) == "med"
+    assert bin_difficulty(1, k=3) == "hard"
 
 
 # --------------------------------------------------------------------------- #

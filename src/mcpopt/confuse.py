@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import zlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -62,13 +63,18 @@ def hashing_embed(texts: list[str], dim: int = 256) -> list[list[float]]:
     Good enough to rank schema similarity, and it keeps ``pip install mcpopt``
     from pulling a 2GB torch stack. Install the ``confusion`` extra and pass
     ``sentence_transformer_embed`` when you want real embeddings.
+
+    Uses crc32 rather than the builtin ``hash``, which is salted per process.
+    With a salted hash the same seed and config would mine different confusion
+    pairs on every fresh interpreter, and the whole eval set would drift run to
+    run.
     """
     out = []
     for text in texts:
         vec = [0.0] * dim
         tokens = text.lower().replace("|", " ").split()
         for tok in tokens:
-            vec[hash(tok) % dim] += 1.0
+            vec[zlib.crc32(tok.encode()) % dim] += 1.0
         out.append(vec)
     return out
 
