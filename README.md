@@ -95,12 +95,20 @@ upgrade must pass them before merge.
 
 ## Status
 
-**Under construction.** The quickstart above describes the v1 target surface; not every command
-works yet. See [docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) for what is built, what is next, and the
-test bar each unit has to clear before it merges.
+**Code complete, results pending.** Every module in the pipeline is implemented and tested
+offline against fixture servers: introspection, classification, sampling, grounding,
+back-translation, confusion mining, quality gates, review queue, measurement harness, metrics and
+statistics, the optimizer loop, and reporting.
 
-Shipped so far (v0.1.0): MCP client over stdio and SSE, schema normalization, the
-description/eval firewall and its tests, versioned prompt artifacts.
+What that does *not* include: E1–E6 results, baseline sanity bands, and the cross-model transfer
+matrix. Those require real API spend against real MCP servers. Shipping the library is a
+prerequisite for the research, not a substitute for it. See
+[docs/BUILD-PLAN.md](docs/BUILD-PLAN.md) and [experiments/README.md](experiments/README.md).
+
+One caveat worth stating up front: the round-trip gate is supposed to run on a **different model
+family** than back-translation, since that independence is what makes it a verifier rather than
+an echo. `mcpopt` warns when your config puts both on one provider. If you run it that way,
+hand-audit a sample and report the label-error rate.
 
 Out of scope for v1, tracked for v2:
 

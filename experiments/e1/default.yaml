@@ -1,0 +1,11 @@
+# E1: the headline run. Defaults, stated explicitly so the config is auditable
+# rather than implied.
+optimize:
+  max_rounds: 8
+  plateau_rounds: 3
+  accept_min_gain: 2.0
+  max_regression: 1.0
+  desc_token_cap: 120
+  block_token_cap: 1800
+  gate_enabled: true
+  mode: pair

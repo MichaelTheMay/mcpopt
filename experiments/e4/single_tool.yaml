@@ -1,0 +1,7 @@
+# E4 ablation: rewrite one description at a time instead of disambiguating pairs.
+# Same round and candidate budget as E1, so the only variable is the mode.
+optimize:
+  max_rounds: 8
+  plateau_rounds: 3
+  gate_enabled: true
+  mode: single

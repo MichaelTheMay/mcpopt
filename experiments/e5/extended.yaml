@@ -1,0 +1,7 @@
+# E5: run past the usual stopping point to find where the plateau actually is.
+# plateau_rounds is raised so the loop does not stop before the curve flattens.
+optimize:
+  max_rounds: 12
+  plateau_rounds: 6
+  gate_enabled: true
+  mode: pair

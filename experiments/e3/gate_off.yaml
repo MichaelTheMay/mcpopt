@@ -1,0 +1,9 @@
+# E3 ablation: the acceptance gate disabled.
+# Every syntactically valid rewrite is accepted without measurement, which is
+# what the loop looks like when it is allowed to grade its own homework.
+# Deltas are still recorded, because the damage is the result.
+optimize:
+  max_rounds: 8
+  plateau_rounds: 8      # never plateau: with the gate off everything is accepted
+  gate_enabled: false
+  mode: pair
